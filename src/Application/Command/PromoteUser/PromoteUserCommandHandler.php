@@ -5,22 +5,18 @@ declare(strict_types=1);
 namespace App\Application\Command\PromoteUser;
 
 use App\Application\Port\AdminPromotionLock;
+use App\Application\Port\EventPublisher;
 use App\Domain\Model\UserId;
 use App\Domain\Model\UserRole;
 use App\Domain\Repository\UserRepository;
-use Symfony\Component\Messenger\Attribute\AsMessageHandler;
-use Symfony\Component\Messenger\MessageBusInterface;
 
-// bus: without it, the handler is registered on every bus (command, query and event).
-#[AsMessageHandler(bus: 'command.bus')]
+// Registered on command.bus by config/services.yaml (no framework attribute here: deptrac.yaml).
 final readonly class PromoteUserCommandHandler
 {
     public function __construct(
         private UserRepository $repository,
         private AdminPromotionLock $lock,
-        // Named $eventBus so Symfony autowires event.bus. A plain $bus gets the default bus
-        // (command.bus), which rejects events that have no handler, like UserPromoted.
-        private MessageBusInterface $eventBus,
+        private EventPublisher $events,
     ) {
     }
 
@@ -42,8 +38,6 @@ final readonly class PromoteUserCommandHandler
 
         $this->repository->save($user);
 
-        foreach ($user->pullDomainEvents() as $event) {
-            $this->eventBus->dispatch($event);
-        }
+        $this->events->publish(...$user->pullDomainEvents());
     }
 }

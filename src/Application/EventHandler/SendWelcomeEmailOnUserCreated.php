@@ -7,7 +7,6 @@ namespace App\Application\EventHandler;
 use App\Application\Port\Mailer;
 use App\Domain\Event\UserCreated;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 
 /**
  * Reacts to UserCreated domain events and queues a welcome email.
@@ -17,12 +16,11 @@ use Symfony\Component\Messenger\Attribute\AsMessageHandler;
  *   send a welcome email". It knows the WHAT but not the HOW.
  * - The HOW is the Mailer port (Application\Port\Mailer) — implemented by Infrastructure.
  *
- * WHY #[AsMessageHandler]?
- * - This marks the class for Symfony Messenger auto-wiring.
- * - The event bus (in CreateUserCommandHandler) dispatches UserCreated.
- * - Messenger routes it here asynchronously (see config/packages/messenger.yaml).
+ * WHY no #[AsMessageHandler]?
+ * - config/services.yaml registers every class in Application/EventHandler on event.bus, so this layer imports no
+ *   framework class (deptrac.yaml enforces it).
+ * - CreateUserCommandHandler publishes UserCreated; the outbox worker delivers it here (config/packages/messenger.yaml).
  */
-#[AsMessageHandler(bus: 'event.bus')]
 final readonly class SendWelcomeEmailOnUserCreated
 {
     public function __construct(

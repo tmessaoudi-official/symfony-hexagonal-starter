@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use ApiPlatform\Metadata\ApiProperty;
-use App\Application\DTO\Input\CreateUserInput;
+use App\Infrastructure\Http\Input\CreateUserInput;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Validator\Validation;
 

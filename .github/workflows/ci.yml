@@ -64,6 +64,25 @@ jobs:
             - name: Check code style
               run: vendor/bin/php-cs-fixer fix --allow-risky=yes --dry-run --diff
 
+    deptrac:
+        name: Deptrac (layer boundaries)
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+              with:
+                  php-version: ${{ env.PHP_VERSION }}
+                  extensions: amqp, redis
+                  coverage: none
+
+            - name: Install dependencies
+              run: composer install --prefer-dist --no-progress
+
+            - name: Check the layer boundaries (deptrac.yaml)
+              run: vendor/bin/deptrac analyse --no-progress --fail-on-uncovered
+
     rector:
         name: Rector (dry-run)
         runs-on: ubuntu-latest
@@ -268,7 +287,7 @@ jobs:
               run: vendor/bin/infection --threads=4 --no-progress
 
             - name: Application mutation testing (Pest)
-              run: vendor/bin/pest --testsuite=Unit --mutate --class='App\Application' --parallel --min=98
+              run: vendor/bin/pest --testsuite=Unit --mutate --class='App\Application,App\Infrastructure\Http\Input' --parallel --min=98
 
     # ─── Forward compatibility (non-blocking) ─────────────────────────────────
     # PHP 8.6 cannot build ext-amqp, pcov or a stable phpredis yet (no released fix), so this job

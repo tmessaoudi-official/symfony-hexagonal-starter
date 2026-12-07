@@ -13,27 +13,20 @@ use App\Domain\Model\UserName;
 use App\Domain\Model\UserRole;
 use App\Domain\Model\UserStatus;
 use App\Tests\Support\InMemoryUserRepository;
+use App\Tests\Support\RecordingEventPublisher;
 use App\Tests\Support\SpyAdminPromotionLock;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\MessageBusInterface;
 
 uses(TestCase::class);
 
 describe('PromoteUserCommandHandler (Unit)', function (): void {
     beforeEach(function (): void {
-        // Real aggregate rules + in-memory repository: the event bus and the promotion lock are the test doubles
+        // Real aggregate rules + in-memory repository: the event publisher and the promotion lock are the test doubles
         // (the lock's real behaviour is proven by tests/Integration/Concurrency/AdminPromotionRaceTest).
         $this->repo = new InMemoryUserRepository();
-        $this->dispatched = [];
-        $this->bus = $this->createMock(MessageBusInterface::class);
-        $this->bus->method('dispatch')->willReturnCallback(function (object $event): Envelope {
-            $this->dispatched[] = $event;
-
-            return new Envelope($event);
-        });
+        $this->events = new RecordingEventPublisher();
         $this->lock = new SpyAdminPromotionLock();
-        $this->handler = new PromoteUserCommandHandler($this->repo, $this->lock, $this->bus);
+        $this->handler = new PromoteUserCommandHandler($this->repo, $this->lock, $this->events);
 
         $this->seed = function (UserRole $role, int $ageDays): User {
             $createdAt = new DateTimeImmutable("-{$ageDays} days");
@@ -57,9 +50,9 @@ describe('PromoteUserCommandHandler (Unit)', function (): void {
 
         ($this->handler)(new PromoteUserCommand(userId: $user->id()->value(), targetRole: 'moderator'));
 
-        $event = $this->dispatched[0] ?? null;
+        $event = $this->events->published[0] ?? null;
         expect($this->repo->getById($user->id())->role())->toBe(UserRole::Moderator)
-            ->and($this->dispatched)->toHaveCount(1)
+            ->and($this->events->published)->toHaveCount(1)
             ->and($event)->toBeInstanceOf(UserPromoted::class);
         expect($event->userId->equals($user->id()))->toBeTrue()
             ->and($event->previousRole)->toBe(UserRole::Regular)
@@ -73,7 +66,7 @@ describe('PromoteUserCommandHandler (Unit)', function (): void {
             ->toThrow(PromotionRefused::class, '30');
 
         expect($this->repo->getById($user->id())->role())->toBe(UserRole::Regular)
-            ->and($this->dispatched)->toBe([]);
+            ->and($this->events->published)->toBe([]);
     });
 
     it('refuses an Admin promotion once five Admins exist: it counts the Admins in the repository', function (): void {
@@ -87,7 +80,7 @@ describe('PromoteUserCommandHandler (Unit)', function (): void {
             ->toThrow(PromotionRefused::class, 'maximum number of Admins (5)');
 
         expect($this->repo->getById($candidate->id())->role())->toBe(UserRole::Moderator)
-            ->and($this->dispatched)->toBe([]);
+            ->and($this->events->published)->toBe([]);
     });
 
     it('promotes to Admin while fewer than five Admins exist', function (): void {

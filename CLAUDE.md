@@ -32,16 +32,16 @@ Use `/make-feature FeatureName` for full scaffolding. Manual steps:
 - Create repository interface in `src/Domain/Repository/FeatureNameRepository.php`
 - Create domain exceptions in `src/Domain/Exception/`
 
-### 2. Application Layer (`src/Application/`)
-- Create `Command/CreateFeatureName/CreateFeatureNameCommand.php` + Handler
+### 2. Application Layer (`src/Application/`) — no Symfony, Doctrine or API Platform class here (`make arch`)
+- Create `Command/CreateFeatureName/CreateFeatureNameCommand.php` + Handler (registered on `command.bus` by `config/services.yaml`)
 - Create `Query/GetFeatureName/GetFeatureNameQuery.php` + Handler
-- Create `DTO/Input/CreateFeatureNameInput.php` (with Validator constraints)
 - Create `DTO/Output/FeatureNameOutput.php` (readonly)
 
 ### 3. Infrastructure Layer (`src/Infrastructure/`)
 - Create `Persistence/Doctrine/Entity/FeatureNameEntity.php` (Doctrine entity, NOT the domain model)
 - Create `Persistence/Doctrine/Repository/DoctrineFeatureNameRepository.php`
 - Create `Persistence/Doctrine/Repository/FeatureNameMapper.php`
+- Create `Http/Input/CreateFeatureNameInput.php` (the HTTP input DTO, with Validator constraints)
 - Create `Http/Resource/FeatureNameResource.php` (API Platform resource)
 - Create `Http/StateProcessor/CreateFeatureNameProcessor.php`
 - Create `Http/StateProvider/FeatureNameProvider.php`
@@ -109,15 +109,17 @@ make test-integration  # Integration tests (requires DB)
 make test-e2e       # Behat API scenarios
 make test-functional  # HTTP-level API tests (requires DB)
 make coverage       # HTML coverage report in build/coverage/
-make mutation       # Infection on src/Domain + Pest --mutate on src/Application
+make mutation       # Infection on src/Domain + Pest --mutate on src/Application and src/Infrastructure/Http/Input
 ```
 
 ### Message handlers
-Always name the bus: `#[AsMessageHandler(bus: 'command.bus')]`. Without `bus:` a handler is registered on every bus. Inject the event bus as `MessageBusInterface $eventBus` (the parameter name selects `event.bus`); a plain `$bus` gets the default `command.bus`, which rejects events that have no handler.
+No `#[AsMessageHandler]` in `src/Application`: `config/services.yaml` tags every `Command/**/*Handler.php` for `command.bus` and every class in `EventHandler/` for `event.bus` (Messenger reads the message from `__invoke()`'s type). A handler in another folder is not registered, and an event without a handler is dropped SILENTLY (`event.bus` allows it): check `bin/console debug:messenger` after adding one. Publish domain events through the `App\Application\Port\EventPublisher` port (`publish(...$aggregate->pullDomainEvents())`), never a `MessageBusInterface`; unit tests use `tests/Support/RecordingEventPublisher`.
 
 ### Quality
 ```bash
 make analyze        # PHPStan level 8
+make arch           # Deptrac: layer boundaries (deptrac.yaml), src + tests/Unit/Application; a new test double for the
+                    # Application tests goes in deptrac.yaml's TestDoubles pattern AND TestHarness must_not, or make arch turns red
 make cs-check       # PHP-CS-Fixer dry-run
 make cs-fix         # PHP-CS-Fixer apply
 make rector-dry     # Rector suggestions (no write)

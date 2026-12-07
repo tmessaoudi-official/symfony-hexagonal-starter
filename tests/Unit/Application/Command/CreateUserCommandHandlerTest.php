@@ -9,17 +9,16 @@ use App\Domain\Exception\UserAlreadyExistsException;
 use App\Domain\Model\Email;
 use App\Domain\Model\User;
 use App\Domain\Repository\UserRepository;
+use App\Tests\Support\RecordingEventPublisher;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Messenger\Envelope;
-use Symfony\Component\Messenger\MessageBusInterface;
 
 uses(TestCase::class);
 
 describe('CreateUserCommandHandler (Unit)', function (): void {
     beforeEach(function (): void {
         $this->repo = $this->createMock(UserRepository::class);
-        $this->bus = $this->createMock(MessageBusInterface::class);
-        $this->handler = new CreateUserCommandHandler($this->repo, $this->bus);
+        $this->events = new RecordingEventPublisher();
+        $this->handler = new CreateUserCommandHandler($this->repo, $this->events);
     });
 
     it('saves a new user to the repository', function (): void {
@@ -32,34 +31,21 @@ describe('CreateUserCommandHandler (Unit)', function (): void {
             ->method('save')
             ->with($this->isInstanceOf(User::class));
 
-        $this->bus
-            ->method('dispatch')
-            ->willReturn(new Envelope(new stdClass()));
-
         ($this->handler)(new CreateUserCommand(email: 'bob@example.com', name: 'Bob Builder'));
     });
 
-    it('dispatches a UserCreated event to the event bus', function (): void {
+    it('publishes exactly one UserCreated event', function (): void {
         $this->repo
             ->method('existsByEmail')
             ->willReturn(false);
         $this->repo->method('save');
 
-        $dispatchedEvent = null;
-        $this->bus
-            ->expects($this->once())
-            ->method('dispatch')
-            ->willReturnCallback(function (object $event) use (&$dispatchedEvent): Envelope {
-                $dispatchedEvent = $event;
-
-                return new Envelope($event);
-            });
-
         ($this->handler)(new CreateUserCommand(email: 'carol@example.com', name: 'Carol King'));
 
-        $event = $dispatchedEvent instanceof UserCreated
-            ? $dispatchedEvent
-            : throw new RuntimeException('No UserCreated event was dispatched.');
+        expect($this->events->published)->toHaveCount(1);
+        $event = $this->events->published[0] instanceof UserCreated
+            ? $this->events->published[0]
+            : throw new RuntimeException('No UserCreated event was published.');
 
         expect($event->email->value())->toBe('carol@example.com')
             ->and($event->name->value())->toBe('Carol King');
@@ -78,10 +64,6 @@ describe('CreateUserCommandHandler (Unit)', function (): void {
                 $savedUser = $user;
             });
 
-        $this->bus
-            ->method('dispatch')
-            ->willReturn(new Envelope(new stdClass()));
-
         ($this->handler)(new CreateUserCommand(email: 'dave@example.com', name: 'Dave Duncan'));
 
         $savedUser ??= throw new RuntimeException('No user was saved.');
@@ -98,8 +80,9 @@ describe('CreateUserCommandHandler (Unit)', function (): void {
             ->willReturn(true);
 
         $this->repo->expects($this->never())->method('save');
-        $this->bus->expects($this->never())->method('dispatch');
 
-        ($this->handler)(new CreateUserCommand(email: 'taken@example.com', name: 'Taken Name'));
-    })->throws(UserAlreadyExistsException::class);
+        expect(fn () => ($this->handler)(new CreateUserCommand(email: 'taken@example.com', name: 'Taken Name')))
+            ->toThrow(UserAlreadyExistsException::class);
+        expect($this->events->published)->toBe([]);
+    });
 });

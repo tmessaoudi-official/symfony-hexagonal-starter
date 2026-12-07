@@ -45,6 +45,7 @@
     "require-dev": {
         "behat/behat": "^4.1",
         "dama/doctrine-test-bundle": "^8.8",
+        "deptrac/deptrac": "^4.7.3",
         "friends-of-behat/symfony-extension": "^2.7",
         "friendsofphp/php-cs-fixer": "^3.95",
         "infection/infection": "^0.35",
@@ -104,7 +105,7 @@
         "test-e2e": "vendor/bin/behat",
         "mutation": [
             "vendor/bin/infection --threads=4 --no-progress",
-            "vendor/bin/pest --testsuite=Unit --mutate --class='App\\Application' --parallel --min=98"
+            "vendor/bin/pest --testsuite=Unit --mutate --class='App\\Application,App\\Infrastructure\\Http\\Input' --parallel --min=98"
         ]
     },
     "extra": {

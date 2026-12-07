@@ -22,6 +22,18 @@ services:
         exclude:
             - '../src/Application/DTO/'
 
+    # Message handlers, registered here instead of with #[AsMessageHandler] so the Application imports no framework
+    # class (deptrac.yaml). These blocks come AFTER the generic one: a later definition of the same service wins.
+    # Messenger reads the handled message from __invoke()'s parameter type. Name the bus: a handler with no bus is
+    # registered on every bus.
+    App\Application\Command\:
+        resource: '../src/Application/Command/**/*Handler.php'
+        tags: [{ name: messenger.message_handler, bus: command.bus }]
+
+    App\Application\EventHandler\:
+        resource: '../src/Application/EventHandler/'
+        tags: [{ name: messenger.message_handler, bus: event.bus }]
+
     # ─── Domain Layer ─────────────────────────────────────────────────────────
     # The Domain has no services to wire: its rules live on the aggregates, and its
     # repositories are interfaces whose implementations are bound below.
@@ -29,6 +41,8 @@ services:
     # ─── Infrastructure Layer ─────────────────────────────────────────────────
     App\Infrastructure\:
         resource: '../src/Infrastructure/'
+        exclude:
+            - '../src/Infrastructure/Http/Input/'
 
     # ─── Port Bindings (Dependency Inversion) ─────────────────────────────────
     # Tell Symfony which concrete class satisfies each port interface.
@@ -42,6 +56,9 @@ services:
     App\Application\Port\AdminPromotionLock:
         alias: App\Infrastructure\Persistence\PostgresAdminPromotionLock
 
+    App\Application\Port\EventPublisher:
+        alias: App\Infrastructure\Messaging\MessengerEventPublisher
+
     # ─── Explicit Constructor Args ─────────────────────────────────────────────
     App\Infrastructure\Messaging\SymfonyMailerAdapter:
         arguments:
@@ -49,8 +66,8 @@ services:
             $fromName: '%app.from_name%'
 
     # ─── Command/Query Bus Routing ─────────────────────────────────────────────
-    # Handlers are auto-configured by Messenger via #[AsMessageHandler].
-    # See config/packages/messenger.yaml for bus definitions.
+    # Command and event handlers are tagged in the Application Layer section above; query handlers are called
+    # directly by the API Platform state providers. See config/packages/messenger.yaml for bus definitions.
 
     # ─── API Platform State Services ──────────────────────────────────────────
     # StateProcessors and StateProviders are auto-configured via DI tags.

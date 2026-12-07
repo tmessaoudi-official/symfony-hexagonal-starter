@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Application\DTO\Input;
+namespace App\Infrastructure\Http\Input;
 
 use ApiPlatform\Metadata\ApiProperty;
 use App\Domain\Model\Email;

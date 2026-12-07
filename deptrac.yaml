@@ -1,0 +1,103 @@
+# Layer boundaries of the starter (Deptrac 4). Run: make arch (CI runs it too).
+# Domain sees nothing outside itself; Application sees the Domain and PSR-3 logging only (no Symfony, no Doctrine,
+# no API Platform: those live in Infrastructure). The rule also covers the Application unit tests, which may add
+# the test frameworks and the framework-free test doubles (TestDoubles, held to the Application's own rule) but not
+# the rest of tests/Support (TestHarness: race runners, the repository contract), which uses Symfony and Doctrine.
+# --fail-on-uncovered: a dependency on a class that no layer collects fails the run, so a new vendor namespace must
+# be placed in a layer on purpose. A new tests/Support file lands in TestHarness by default; a new framework-free
+# double an Application test needs goes in the TestDoubles pattern AND the TestHarness must_not pattern (both below).
+deptrac:
+    analyser:
+        # Defaults are [class, function]: code at file scope is not analysed, and a Pest test file is all file
+        # scope (describe/beforeEach/it closures). `file` adds it, so a Symfony class used in an Application test
+        # closure is a violation too (proven by sab1a2s5 rows b1/b2).
+        types: [class, function, file]
+    paths:
+        - ./src
+        - ./tests/Unit/Application
+        - ./tests/Support
+    layers:
+        - name: Domain
+          collectors:
+              - type: directory
+                value: 'src/Domain/.*'
+        - name: Application
+          collectors:
+              - type: directory
+                value: 'src/Application/.*'
+        - name: Infrastructure
+          collectors:
+              - type: directory
+                value: 'src/Infrastructure/.*'
+        - name: ApplicationTests
+          collectors:
+              - type: directory
+                value: 'tests/Unit/Application/.*'
+        - name: TestDoubles
+          collectors:
+              - type: directory
+                value: 'tests/Support/(InMemoryUserRepository|SpyAdminPromotionLock|RecordingEventPublisher)\.php'
+        - name: TestHarness
+          collectors:
+              - type: bool
+                must:
+                    - type: directory
+                      value: 'tests/Support/.*'
+                must_not:
+                    - type: directory
+                      value: 'tests/Support/(InMemoryUserRepository|SpyAdminPromotionLock|RecordingEventPublisher)\.php'
+        - name: PsrLog
+          collectors:
+              - type: classLike
+                value: '^Psr\\Log\\.*'
+        - name: Symfony
+          collectors:
+              - type: classLike
+                value: '^Symfony\\.*'
+        - name: Doctrine
+          collectors:
+              - type: classLike
+                value: '^Doctrine\\.*'
+        - name: ApiPlatform
+          collectors:
+              - type: classLike
+                value: '^ApiPlatform\\.*'
+        - name: PHPUnit
+          collectors:
+              - type: classLike
+                value: '^PHPUnit\\.*'
+        - name: Pest
+          collectors:
+              - type: classLike
+                value: '^Pest\\.*'
+    ruleset:
+        Domain: ~
+        Application:
+            - Domain
+            - PsrLog
+        Infrastructure:
+            - Domain
+            - Application
+            - PsrLog
+            - Symfony
+            - Doctrine
+            - ApiPlatform
+        ApplicationTests:
+            - Application
+            - Domain
+            - TestDoubles
+            - PsrLog
+            - PHPUnit
+            - Pest
+        TestDoubles:
+            - Application
+            - Domain
+        TestHarness:
+            - Application
+            - Domain
+            - Infrastructure
+            - TestDoubles
+            - PsrLog
+            - Symfony
+            - Doctrine
+            - PHPUnit

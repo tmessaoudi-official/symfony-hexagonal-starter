@@ -60,7 +60,7 @@ We adopt **Hexagonal Architecture** (also called Ports & Adapters, introduced by
 
 ### Positive
 
-- **Testability**: Unit tests for the Domain and Application layers need no framework, no database, no mocks of Symfony internals. They run in milliseconds.
+- **Testability**: `src/Domain` depends on nothing outside itself, and `src/Application` on the Domain and PSR-3 logging only: no Symfony, Doctrine or API Platform class. `make arch` (Deptrac, `deptrac.yaml`, also a CI job) fails the build otherwise, and holds `tests/Unit/Application` to the same rule (a Symfony class used anywhere in those test files, closures included, is a violation; the only test helpers they may use are the framework-free doubles in `tests/Support`, held to the Application's rule themselves), so those tests need no framework, no database and no mocks of Symfony internals; they run in milliseconds. The Domain unit tests are outside Deptrac's paths: nothing checks their imports. Corrected 2026-12 (ADR 003): before, the Application handlers dispatched through Messenger's `MessageBusInterface` and their unit tests mocked it, so this line was not true.
 - **Replaceability**: Replace Doctrine with another ORM (or raw PDO) by writing one new adapter class.
 - **Clarity**: `ls src/Domain/` shows you the business vocabulary. `ls src/Infrastructure/` shows you the technical dependencies.
 
