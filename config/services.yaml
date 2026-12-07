@@ -23,13 +23,8 @@ services:
             - '../src/Application/DTO/'
 
     # ─── Domain Layer ─────────────────────────────────────────────────────────
-    # Domain services are plain PHP classes; the container wires them here so the
-    # Domain itself never imports Symfony. Repositories are interfaces;
-    # implementations are in Infrastructure and bound below.
-    App\Domain\Service\:
-        resource: '../src/Domain/Service/'
-        exclude:
-            - '../src/Domain/Service/EligibilityResult.php'
+    # The Domain has no services to wire: its rules live on the aggregates, and its
+    # repositories are interfaces whose implementations are bound below.
 
     # ─── Infrastructure Layer ─────────────────────────────────────────────────
     App\Infrastructure\:
