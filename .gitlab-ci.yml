@@ -42,6 +42,8 @@ phpstan:
     stage: quality
     <<: *setup
     script:
+        # phpstan.dist.neon reads the dev container XML (var/cache/dev); APP_ENV is test for the whole pipeline.
+        - APP_ENV=dev php bin/console cache:warmup
         - vendor/bin/phpstan analyse --memory-limit=512M
 
 deptrac:
