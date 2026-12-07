@@ -1,4 +1,4 @@
-# Pattern: Background Jobs with Symfony Messenger
+# Pattern: Background Jobs with a Transactional Outbox
 
 ## The Problem
 
@@ -18,47 +18,68 @@ foreach ($users as $user) {
 - The request times out (default PHP `max_execution_time` = 30s).
 - Even if you extend the timeout: the browser disconnects, the server holds the connection, memory leaks accumulate.
 
+**The second problem, once the work is queued:** where does the message go? Sending it to a broker (RabbitMQ)
+from inside the database transaction breaks in two ways:
+- The transaction rolls back after the broker accepted the message: the user does not exist, but the welcome
+  mail goes out (a ghost event).
+- The broker is down: the user's creation fails, although nothing was wrong with it.
+
 ---
 
-## Solution: Symfony Messenger Async Dispatch
+## Solution: a transactional outbox, delivered by a worker
 
-### Step 1: The event is already there
+### Step 1: The handler publishes the aggregate's events
 
-`UserCreated` domain event is already dispatched in `CreateUserCommandHandler`. The `SendWelcomeEmailOnUserCreated` handler processes it.
+`CreateUserCommandHandler` saves the user, then publishes the events the aggregate recorded through the
+`App\Application\Port\EventPublisher` port. The Messenger adapter dispatches each one on `event.bus`.
 
-### Step 2: Configure async routing
+### Step 2: The event is written to the outbox, in the same transaction
 
-In `config/packages/messenger.yaml`:
+In `config/packages/messenger.yaml`, the whole domain-event namespace is routed to the `outbox` transport:
 
 ```yaml
 framework:
     messenger:
+        transports:
+            outbox:
+                dsn: 'doctrine://default?queue_name=outbox&auto_setup=0'
         routing:
-            'App\Domain\Event\UserCreated': async
+            'App\Domain\Event\*': outbox
 ```
 
-Now `UserCreated` is dispatched to RabbitMQ. The HTTP response returns immediately. The worker (running as a separate process) picks up the message and calls `mailer->sendWelcome()`.
+`doctrine://default` is the same connection the command bus's `doctrine_transaction` middleware opened, so the
+event row in `messenger_messages` commits or rolls back with the user row: a committed change always has its event,
+a rolled-back one never does. A new event class in `src/Domain/Event` is routed with no extra line.
+(`tests/Integration/Messaging/OutboxTest.php` proves each of these.) The table is created by a migration
+(`auto_setup=0`), never at run time.
 
-### Step 3: The worker
+### Step 3: The worker delivers it
 
 ```bash
-# Start the worker (already in docker-compose.yml as a 'worker' service)
-bin/console messenger:consume async --time-limit=3600 --memory-limit=128M
+# docker-compose.yml runs it as the `worker` service; in the foreground:
+make worker
+# which is:
+bin/console messenger:consume outbox --time-limit=3600 -vv
 ```
 
-The `--time-limit=3600` causes the worker to restart every hour. Combined with `restart: unless-stopped` in Docker Compose, this prevents memory leaks from accumulating indefinitely.
+The worker reads the row, calls `SendWelcomeEmailOnUserCreated` (registered on `event.bus` because it lives in
+`src/Application/EventHandler/`), and deletes the row once the handler returns. `--time-limit=3600` restarts the
+worker every hour; with `restart: unless-stopped` in Docker Compose, memory leaks cannot accumulate.
+
+The HTTP response does not wait for the mail: it returns as soon as the transaction commits.
 
 ---
 
 ## Retry Strategy
 
-When the email server is temporarily down, the message should be retried — not silently dropped.
+When the mail server is down, the handler's exception reaches the worker (`SendWelcomeEmailOnUserCreated` does not
+catch it), and the worker retries the message:
 
 ```yaml
 # config/packages/messenger.yaml
 transports:
-    async:
-        dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+    outbox:
+        dsn: 'doctrine://default?queue_name=outbox&auto_setup=0'
         retry_strategy:
             max_retries: 3
             delay: 1000      # 1 second initial delay
@@ -66,48 +87,45 @@ transports:
             max_delay: 0     # no hard cap on delay
 ```
 
-Exponential backoff prevents thundering herd: if the email server comes back after 5 minutes, all 10,000 messages don't hammer it simultaneously.
+These retries cover a blip: after the fourth failure, about 7 seconds after the first, the message moves to the DLQ
+below. A longer outage (the mail server down for 5 minutes) therefore lands every message there, and you replay them
+with `messenger:failed:retry` once the server is back; raise `max_retries` or `delay` if your outages are longer and
+you want them absorbed automatically. A handler that catches its own failure and only logs it turns every retry off:
+let the exception through.
 
 ---
 
 ## Dead Letter Queue (DLQ)
 
-After 3 retries, failed messages go to the `failed` transport (see `messenger.yaml`).
-
-**Inspecting failed messages:**
+After 3 retries, a message goes to the `failed` transport (`failure_transport: failed`): the same
+`messenger_messages` table, queue `failed`.
 
 ```bash
-# List failed messages
-bin/console messenger:failed:show
-
-# Retry a specific failed message
-bin/console messenger:failed:retry 123
-
-# Retry all failed messages
-bin/console messenger:failed:retry --all
-
-# Remove a failed message
-bin/console messenger:failed:remove 123
+bin/console messenger:failed:show              # list failed messages
+bin/console messenger:failed:retry 123         # retry one
+bin/console messenger:failed:retry --force     # retry all, no confirmation per message (no id = all)
+bin/console messenger:failed:remove 123        # drop one
 ```
 
-**Monitoring the DLQ**: Set up an alert when the DLQ queue length exceeds a threshold. A growing DLQ indicates a systemic problem (email server down, bug in the handler).
+**Monitoring the DLQ**: alert when it is not empty. A growing DLQ means a systemic problem (mail server down, a bug
+in a handler).
 
 ---
 
 ## Idempotency
 
-The worker processes each message AT LEAST ONCE (RabbitMQ guarantee). Network failures can cause duplicate delivery. Your handlers must be idempotent.
+A message is delivered AT LEAST ONCE. If the worker dies after the handler ran but before it deleted the row, the
+next worker delivers the same event again. Handlers must therefore be idempotent.
 
-**For welcome emails**: Check whether the email was already sent before sending:
+**`SendWelcomeEmailOnUserCreated` is not idempotent today**: a crash at the wrong moment sends a second welcome
+mail. To make it idempotent, record what was sent and skip a repeat. An illustration (the `emailLog` port below does
+not exist in this starter; you would add it, with an adapter backed by a table):
 
 ```php
 public function __invoke(UserCreated $event): void
 {
-    if ($this->emailLog->wasWelcomeSentTo($event->email->value())) {
-        $this->logger->info('Welcome email already sent, skipping', [
-            'userId' => $event->userId->value(),
-        ]);
-        return; // Idempotent — safe to skip
+    if ($this->emailLog->wasWelcomeSentTo($event->userId->value())) {
+        return; // already delivered once: safe to skip
     }
 
     $this->mailer->sendWelcome(
@@ -115,39 +133,54 @@ public function __invoke(UserCreated $event): void
         name: $event->name->value(),
     );
 
-    $this->emailLog->recordWelcomeSent($event->email->value());
+    $this->emailLog->recordWelcomeSent($event->userId->value());
 }
 ```
 
-**Alternative**: Use Symfony Messenger's built-in duplicate detection with a unique message ID stamp.
+This narrows the window to a crash between the send and the record; closing it completely needs the mail provider to
+accept an idempotency key.
 
 ---
 
 ## Monitoring
 
-Key metrics to track for your Messenger workers:
+| Metric | Read it with | Alert threshold |
+|--------|--------------|----------------|
+| Outbox depth (events not yet delivered) | `bin/console messenger:stats outbox` | > 10,000, or growing for 10 minutes (no worker running) |
+| DLQ depth (failed messages) | `bin/console messenger:failed:show` | > 0 |
+| Worker uptime | Docker / your process manager | restart within 5 minutes of a crash |
+| Delivery latency (commit → handled) | `created_at` vs. now on the oldest outbox row | > 30 seconds |
 
-| Metric | Alert threshold |
-|--------|----------------|
-| Queue depth (pending messages) | > 10,000 |
-| DLQ depth (failed messages) | > 0 |
-| Worker uptime | Restart within 5 minutes of crash |
-| Processing latency (enqueue → process time) | > 30 seconds |
+Nothing in the starter raises these alerts: wire them into your monitoring. Without a worker, the outbox only grows.
 
-**RabbitMQ Management UI**: Available at `http://localhost:15672` (guest/guest in dev).
-
-**Prometheus + Grafana**: Symfony Messenger exposes metrics via `prometheus/client_php` if you add the instrumentation bundle.
+RabbitMQ (management UI at `http://localhost:15672`, guest/guest in dev) is used only by the `async` transport, for
+commands you choose to run later; domain events never go through it.
 
 ---
 
 ## Long-Running Jobs
 
-For very long operations (bulk email to 1M users), dispatch a single "BulkEmailJob" message containing the user criteria (not the user list). The worker runs the query and sends emails in batches:
+For very long operations (a bulk email to 1M users), dispatch a single `BulkEmailJob` command holding the user
+criteria (not the user list), route it to the `async` transport, and let a handler send in batches. Put the handler
+in `src/Application/Command/BulkEmail/BulkEmailJobHandler.php`: `config/services.yaml` registers every
+`*Handler.php` under `src/Application/Command/` on `command.bus` (no attribute, so the Application stays free of
+framework classes; `make arch` checks it).
+
+```yaml
+# config/packages/messenger.yaml
+routing:
+    'App\Application\Command\BulkEmail\BulkEmailJob': async
+```
 
 ```php
-#[AsMessageHandler]
-final class BulkEmailJobHandler
+final readonly class BulkEmailJobHandler
 {
+    public function __construct(
+        private UserRepository $users,
+        private Mailer $mailer,
+    ) {
+    }
+
     public function __invoke(BulkEmailJob $job): void
     {
         $cursor = null;
@@ -167,4 +200,5 @@ final class BulkEmailJobHandler
 }
 ```
 
-This pattern keeps the message size small (just the query criteria) and uses cursor pagination (see `docs/patterns/cursor-pagination.md`) to avoid loading all users into memory at once.
+The message stays small (just the criteria), and cursor pagination (see `docs/patterns/cursor-pagination.md`) keeps
+the users out of memory. Run a worker for it with `bin/console messenger:consume async`.

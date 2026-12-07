@@ -25,7 +25,7 @@ use App\Domain\Exception\PromotionRefused;
  *
  * WHY record events inside the aggregate?
  * - Domain events are a side-effect of domain state changes.
- * - The aggregate records them; the CommandHandler collects and dispatches them.
+ * - The aggregate records them; the CommandHandler collects them and publishes them through the EventPublisher port.
  * - This keeps the aggregate in full control of WHAT events it produces.
  */
 final class User

@@ -17,7 +17,7 @@ A production-quality PHP/Symfony/API Platform starter kit built on **Hexagonal A
 │  INFRASTRUCTURE (Doctrine, Redis, RabbitMQ, Nginx, HTTP, Mailer)        │
 │                                                                          │
 │  HTTP in ──► StateProcessor ──► CommandBus ──► CommandHandler ──┐       │
-│  HTTP in ──► StateProvider  ──► QueryBus   ──► QueryHandler  ──┐│       │
+│  HTTP in ──► StateProvider  ─────────────────► QueryHandler  ──┐│       │
 │                                                                 ││       │
 │  ┌──────────────────────────────────────────────────────────┐  ││       │
 │  │  APPLICATION (Use Cases, Event Handlers, Port Interfaces)│  ││       │
@@ -87,9 +87,9 @@ Write operations (create, update, delete) and read operations (list, get) have d
 - Commands live in `src/Application/Command/`. Handlers return `void`.
 - Queries live in `src/Application/Query/`. Handlers return DTOs.
 
-This makes it trivial to add a Redis cache to all queries without touching write logic, or to add a transaction to all commands without touching read logic. It also makes `bin/console messenger:consume async` transparent — commands can be made async without changing their interface.
+Commands go through `command.bus`, which wraps each one in a transaction; queries are called directly by the API Platform state providers (no bus, no transaction: ADR 003, A7). A read-side cache can then be added to the query handlers without touching write logic. A command can be routed to the `async` (RabbitMQ) transport without changing its class; domain events always go through the transactional outbox (`make worker` delivers them).
 
-See [ADR-002](docs/adr/002-cqrs.md) for the full decision record.
+See [ADR-002](docs/adr/002-cqrs.md) for the full decision record, and [ADR-003](docs/adr/003-architecture-audit-fixes.md) for what the 2026-11 architecture audit found and how each finding was settled.
 
 ### Why Separate Doctrine Entities from Domain Models?
 
@@ -139,7 +139,7 @@ Each pattern includes the problem, the naive solution (with why it fails), and t
 | [Bulk Operations](docs/patterns/bulk-operations.md) | 100k INSERT → OutOfMemoryError | Batch flush + EM clear |
 | [Cursor Pagination](docs/patterns/cursor-pagination.md) | OFFSET 50000 → full table scan | WHERE id > :cursor |
 | [Optimistic Locking](docs/patterns/optimistic-locking.md) | Two requests → silent data loss | Doctrine @Version + HTTP ETags |
-| [Background Jobs](docs/patterns/background-jobs.md) | 10k emails → request timeout | Messenger async + DLQ + retry |
+| [Background Jobs](docs/patterns/background-jobs.md) | 10k emails → request timeout; a mail for a rolled-back user | Transactional outbox + worker + retry + DLQ |
 | [Cache Invalidation](docs/patterns/cache-invalidation.md) | Stale cache + stampede | Tag-based Redis + early expiry |
 
 ---
@@ -195,14 +195,15 @@ start the stack, then restore the dump. A fresh clone needs none of this.
 make test          # All tests
 make test-unit     # Domain tests (no DB, ~0.5s)
 make analyze       # PHPStan level 8
+make arch          # Deptrac: layer boundaries (deptrac.yaml)
 make cs-fix        # Fix code style
 make rector        # Apply Rector refactoring
-make mutation      # Mutation testing: Infection on Domain, Pest on Application (docs/testing.md)
+make mutation      # Mutation testing: Infection on Domain, Pest on Application + HTTP input (docs/testing.md)
 make coverage      # HTML coverage report → build/coverage/
 make db-migrate    # Run pending migrations
 make db-test       # Create + migrate app_test (the test targets run it for you)
 make db-reset      # Destroy and recreate DB (dev only)
-make worker        # Start Messenger worker in foreground
+make worker        # Deliver the outbox (domain events) in the foreground
 ```
 
 ---

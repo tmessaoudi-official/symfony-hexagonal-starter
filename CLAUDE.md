@@ -28,7 +28,7 @@ Use `/make-feature FeatureName` for full scaffolding. Manual steps:
 ### 1. Domain Layer (`src/Domain/`)
 - Create the aggregate in `src/Domain/Model/FeatureName.php`
 - Create Value Objects in `src/Domain/Model/FeatureNameId.php`, etc.
-- Create domain events in `src/Domain/Event/FeatureNameCreated.php`
+- Create domain events in `src/Domain/Event/FeatureNameCreated.php` (every class there is routed to the transactional outbox by `config/packages/messenger.yaml`; keep anything that is not an event out of that folder)
 - Create repository interface in `src/Domain/Repository/FeatureNameRepository.php`
 - Create domain exceptions in `src/Domain/Exception/`
 
@@ -75,7 +75,7 @@ Messages sent to a transport (the `outbox` for domain events, `async` for comman
 Backed enums (`UserStatus`) are mapped via `enumType` in `#[ORM\Column]`. Doctrine 3 handles this natively. If you add a new enum case, add it to the DB CHECK constraint and run a migration.
 
 ### Domain Events in Tests
-`User::create()` records a `UserCreated` event internally. If you call `create()` in tests without pulling events (`$user->pullDomainEvents()`), the events accumulate. The command handler pulls and dispatches them on the event bus, which routes them to the `outbox` transport: a row in `messenger_messages`, written by the same transaction as the change (DAMA rolls it back with the test). To assert on events, read the `messenger.transport.outbox` receiver, as `tests/Integration/Messaging/OutboxTest` does; `make worker` delivers them.
+`User::create()` records a `UserCreated` event internally. If you call `create()` in tests without pulling events (`$user->pullDomainEvents()`), the events accumulate. The command handler pulls them and publishes them through the `EventPublisher` port (Messenger's `event.bus`), which routes every `App\Domain\Event` class to the `outbox` transport: a row in `messenger_messages`, written by the same transaction as the change (DAMA rolls it back with the test). To assert on events, read the `messenger.transport.outbox` receiver, as `tests/Integration/Messaging/OutboxTest` does; `make worker` delivers them.
 
 ### DAMA DoctrineTestBundle
 Integration tests (in `tests/Integration/`) run inside a rolled-back transaction. This means:
