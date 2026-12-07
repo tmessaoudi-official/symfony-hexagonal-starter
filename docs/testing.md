@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Unit | `tests/Unit/` | nothing (pure PHP) | `vendor/bin/pest --testsuite=Unit` |
 | Domain | `tests/Unit/Domain/` (subset of Unit) | nothing | `vendor/bin/pest --testsuite=Domain` (used by Infection) |
-| Integration | `tests/Integration/` | PostgreSQL (DAMA rollback per test) | `vendor/bin/pest --testsuite=Integration` |
+| Integration | `tests/Integration/` | PostgreSQL (DAMA rollback per test, except the `#[SkipDatabaseRollback]` classes, which commit and clean up their own rows) | `vendor/bin/pest --testsuite=Integration` |
 | Functional | `tests/Functional/` | PostgreSQL | `vendor/bin/pest --testsuite=Functional` |
 | E2E | `features/` | PostgreSQL | `vendor/bin/behat` |
 

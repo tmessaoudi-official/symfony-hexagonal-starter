@@ -83,6 +83,10 @@ Integration tests (in `tests/Integration/`) run inside a rolled-back transaction
 - `$em->flush()` works normally inside the test.
 - `SELECT` queries see the data written in the same test.
 - Sequences and auto-increment counters are NOT rolled back (they advance permanently). Use UUID PKs to avoid this.
+- Exception: a class marked `#[SkipDatabaseRollback]` commits for real (today `tests/Integration/Concurrency/AdminPromotionRaceTest`
+  and `PostgresAdminPromotionLockTest`: other processes or a real commit must see the result). One that writes rows
+  refuses to run on a database whose name does not end in `_test`, deletes its own fixed ids in `setUp` and
+  `tearDown`, and leaves the table empty for the DAMA tests that assert an empty store.
 
 ---
 

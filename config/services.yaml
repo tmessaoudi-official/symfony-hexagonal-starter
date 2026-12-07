@@ -39,6 +39,9 @@ services:
     App\Application\Port\Mailer:
         alias: App\Infrastructure\Messaging\SymfonyMailerAdapter
 
+    App\Application\Port\AdminPromotionLock:
+        alias: App\Infrastructure\Persistence\PostgresAdminPromotionLock
+
     # ─── Explicit Constructor Args ─────────────────────────────────────────────
     App\Infrastructure\Messaging\SymfonyMailerAdapter:
         arguments:

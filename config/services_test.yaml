@@ -5,3 +5,6 @@ services:
 
     App\Tests\Behat\:
         resource: '../tests/Behat/*'
+
+    # Test-only console command: one side of a two-process promotion race (tests/Integration/Concurrency).
+    App\Tests\Support\PromotionRaceCommand: ~

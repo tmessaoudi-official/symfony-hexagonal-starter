@@ -13,6 +13,7 @@ use App\Domain\Model\UserName;
 use App\Domain\Model\UserRole;
 use App\Domain\Model\UserStatus;
 use App\Tests\Support\InMemoryUserRepository;
+use App\Tests\Support\SpyAdminPromotionLock;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -21,7 +22,8 @@ uses(TestCase::class);
 
 describe('PromoteUserCommandHandler (Unit)', function (): void {
     beforeEach(function (): void {
-        // Real aggregate rules + in-memory repository: only the event bus is a test double.
+        // Real aggregate rules + in-memory repository: the event bus and the promotion lock are the test doubles
+        // (the lock's real behaviour is proven by tests/Integration/Concurrency/AdminPromotionRaceTest).
         $this->repo = new InMemoryUserRepository();
         $this->dispatched = [];
         $this->bus = $this->createMock(MessageBusInterface::class);
@@ -30,7 +32,8 @@ describe('PromoteUserCommandHandler (Unit)', function (): void {
 
             return new Envelope($event);
         });
-        $this->handler = new PromoteUserCommandHandler($this->repo, $this->bus);
+        $this->lock = new SpyAdminPromotionLock();
+        $this->handler = new PromoteUserCommandHandler($this->repo, $this->lock, $this->bus);
 
         $this->seed = function (UserRole $role, int $ageDays): User {
             $createdAt = new DateTimeImmutable("-{$ageDays} days");
@@ -96,6 +99,17 @@ describe('PromoteUserCommandHandler (Unit)', function (): void {
         ($this->handler)(new PromoteUserCommand(userId: $candidate->id()->value(), targetRole: 'admin'));
 
         expect($this->repo->getById($candidate->id())->role())->toBe(UserRole::Admin);
+    });
+
+    it('takes the promotion lock once per promotion, whatever the target role, and for a refused one too', function (): void {
+        $regular = ($this->seed)(UserRole::Regular, 60);
+        ($this->handler)(new PromoteUserCommand(userId: $regular->id()->value(), targetRole: 'moderator'));
+        expect($this->lock->acquisitions)->toBe(1);
+
+        $young = ($this->seed)(UserRole::Regular, 5);
+        expect(fn () => ($this->handler)(new PromoteUserCommand(userId: $young->id()->value(), targetRole: 'moderator')))
+            ->toThrow(PromotionRefused::class);
+        expect($this->lock->acquisitions)->toBe(2);
     });
 
     it('rejects an unknown target role', function (): void {
