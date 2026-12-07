@@ -55,6 +55,7 @@ git clone <this-repo> my-project && cd my-project
 
 # 2. One command to rule them all
 make setup
+# (the worker shows "Restarting" until setup has run the migrations: expected, it recovers on its own)
 
 # That's it. Your API is running at:
 # API:        http://localhost:8080/api
