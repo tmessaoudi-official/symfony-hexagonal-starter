@@ -14,9 +14,10 @@
     "testFrameworkOptions": "--testsuite=Domain",
 
     // Floors come from measured runs, not a round number: PHP 8.5 + pcov, MSI 90% (105 of 116
-    // mutants killed, 0 uncovered), identical over repeated runs. The 11 survivors are equivalent
-    // mutants (see docs/testing.md). The floor leaves about two mutants of margin, so new
-    // untested Domain code fails the build. Raise it when you kill survivors; never lower it.
+    // mutants killed, 0 uncovered), identical over repeated runs; 2026-12-07, after ADR 003:
+    // MSI 91% (102 of 112). The survivors are equivalent mutants (see docs/testing.md). The floor
+    // leaves about two mutants of margin, so new untested Domain code fails the build. Raise it
+    // when you kill survivors; never lower it.
     "minMsi": 88,
     "minCoveredMsi": 88,
 

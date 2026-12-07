@@ -55,9 +55,14 @@ leave one or two mutants of margin so that new untested code fails the build:
   `UserId::generate()` reading a different or an extra random byte, or fixing one random bit to
   0 or 1 (the output is still a valid UUID v4, with one bit less entropy at worst), an `(int)` cast on a value that is already an int,
   and a `match` arm the policy can never reach (demotions are rejected before it).
+  On 2026-12-07, after A1-A4 (ADR 003): 112 mutants, 102 killed, 0 uncovered, MSI 91%, identical
+  over two runs. A1 moved the rules from `UserPromotionPolicy` into `User::promote()`, and the
+  `match` arm went with the old class; the 10 survivors are the nine `UserId::generate()`
+  mutants and the `(int)` cast, now in `User::promote()`.
 - Pest on `src/Application`: 51 mutations, all killed (100%), identical over two parallel runs.
-  The floor of 98 leaves one mutant of margin. On 2026-12-07, after A1-A4 (ADR 003): 47 mutations
-  over both namespaces, all killed, of which `App\Infrastructure\Http\Input` alone 10.
+  The floor of 98 left one mutant of margin. On 2026-12-07, after A1-A4 (ADR 003): 47 mutations
+  over both namespaces, all killed, of which `App\Infrastructure\Http\Input` alone 10. At 47 the
+  floor leaves no margin: one escaped mutant fails it (46 of 47 is 97.9%).
   Two lines carry `// @pest-mutate-ignore`: the `ApiProperty` schema hints of `CreateUserInput`.
   pcov records no coverage for attribute arguments, so their 12 mutants could only ever count as
   uncovered; a reflection Unit test and the OpenAPI Functional test pin them instead. Never add
