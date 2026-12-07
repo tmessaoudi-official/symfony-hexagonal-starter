@@ -4,14 +4,13 @@ declare(strict_types=1);
 
 namespace App\Application\Command\CreateUser;
 
+use App\Application\Port\EventPublisher;
 use App\Domain\Exception\UserAlreadyExistsException;
 use App\Domain\Model\Email;
 use App\Domain\Model\User;
 use App\Domain\Model\UserId;
 use App\Domain\Model\UserName;
 use App\Domain\Repository\UserRepository;
-use Symfony\Component\Messenger\Attribute\AsMessageHandler;
-use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * CreateUserCommandHandler — the orchestrator for user creation.
@@ -23,17 +22,18 @@ use Symfony\Component\Messenger\MessageBusInterface;
  *   (note: CreateUserCommand does NOT include a pre-generated ID here — the handler generates one.
  *    An alternative pattern pre-generates the ID in the Command itself; choose based on your needs.)
  *
- * WHY inject MessageBusInterface for events?
+ * WHY the EventPublisher port for events?
  * - Domain events are recorded on the aggregate during creation.
- * - The handler pulls them and dispatches to the event bus — Infrastructure decides what to do.
- * - If Messenger is swapped for a different bus tomorrow, only this handler changes.
+ * - The handler pulls them and publishes them; Infrastructure decides how (Messenger, the outbox).
+ * - If Messenger is swapped for something else tomorrow, only the adapter changes, not this handler.
+ *
+ * Registered on command.bus by config/services.yaml (no framework attribute here: deptrac.yaml).
  */
-#[AsMessageHandler(bus: 'command.bus')]
 final readonly class CreateUserCommandHandler
 {
     public function __construct(
         private UserRepository $users,
-        private MessageBusInterface $eventBus,
+        private EventPublisher $events,
     ) {
     }
 
@@ -53,8 +53,6 @@ final readonly class CreateUserCommandHandler
 
         $this->users->save($user);
 
-        foreach ($user->pullDomainEvents() as $event) {
-            $this->eventBus->dispatch($event);
-        }
+        $this->events->publish(...$user->pullDomainEvents());
     }
 }

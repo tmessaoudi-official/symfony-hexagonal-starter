@@ -42,7 +42,15 @@ phpstan:
     stage: quality
     <<: *setup
     script:
+        # phpstan.dist.neon reads the dev container XML (var/cache/dev); APP_ENV is test for the whole pipeline.
+        - APP_ENV=dev php bin/console cache:warmup
         - vendor/bin/phpstan analyse --memory-limit=512M
+
+deptrac:
+    stage: quality
+    <<: *setup
+    script:
+        - vendor/bin/deptrac analyse --no-progress --fail-on-uncovered   # layer boundaries, deptrac.yaml
 
 cs-fixer:
     stage: quality
@@ -102,7 +110,7 @@ mutation:
         - tests-unit
     script:
         - vendor/bin/infection --threads=4 --no-progress   # Domain layer; MSI floor in infection.json5
-        - vendor/bin/pest --testsuite=Unit --mutate --class='App\Application' --parallel --min=98   # Application layer
+        - vendor/bin/pest --testsuite=Unit --mutate --class='App\Application,App\Infrastructure\Http\Input' --parallel --min=98   # Application layer + HTTP input DTOs
     allow_failure: false
 
 # ─── Forward compatibility (non-blocking) ─────────────────────────────────────

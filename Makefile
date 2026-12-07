@@ -77,7 +77,7 @@ test-e2e: db-test
 coverage: db-test
 	$(APP_TEST) php -d pcov.enabled=1 vendor/bin/pest --coverage --coverage-html=build/coverage
 
-## mutation: Mutation testing - Infection on src/Domain, Pest on src/Application (docs/testing.md)
+## mutation: Mutation testing - Infection on src/Domain, Pest on src/Application + the HTTP input DTOs (docs/testing.md)
 mutation:
 	$(APP_TEST) composer mutation
 
@@ -89,6 +89,10 @@ lint: analyze
 ## analyze: Alias for PHPStan
 analyze:
 	$(APP) vendor/bin/phpstan analyse --memory-limit=512M
+
+## arch: Deptrac layer boundaries (deptrac.yaml): Application sees only the Domain and PSR-3 logging
+arch:
+	$(APP) vendor/bin/deptrac analyse --no-progress --fail-on-uncovered
 
 ## cs-fix: Fix code style with PHP-CS-Fixer
 cs-fix:
@@ -120,9 +124,9 @@ db-reset:
 
 # ─── Worker ───────────────────────────────────────────────────────────────────
 
-## worker: Start the Messenger worker in the foreground
+## worker: Deliver the outbox (domain events) in the foreground
 worker:
-	$(CONSOLE) messenger:consume async --time-limit=3600 -vv
+	$(CONSOLE) messenger:consume outbox --time-limit=3600 -vv
 
 # ─── Help ─────────────────────────────────────────────────────────────────────
 

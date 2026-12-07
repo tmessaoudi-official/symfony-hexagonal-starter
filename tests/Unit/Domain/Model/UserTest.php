@@ -46,7 +46,7 @@ final class UserTest extends TestCase
     public function itPullsEveryRecordedEventInOrder(): void
     {
         $user = $this->newUser();
-        $user->promote(UserRole::Moderator);
+        $user->promote(UserRole::Moderator, new \DateTimeImmutable('+30 days'), 0); // old enough for Moderator
 
         $events = $user->pullDomainEvents();
 

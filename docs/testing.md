@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Unit | `tests/Unit/` | nothing (pure PHP) | `vendor/bin/pest --testsuite=Unit` |
 | Domain | `tests/Unit/Domain/` (subset of Unit) | nothing | `vendor/bin/pest --testsuite=Domain` (used by Infection) |
-| Integration | `tests/Integration/` | PostgreSQL (DAMA rollback per test) | `vendor/bin/pest --testsuite=Integration` |
+| Integration | `tests/Integration/` | PostgreSQL (DAMA rollback per test, except the `#[SkipDatabaseRollback]` classes, which commit and clean up their own rows) | `vendor/bin/pest --testsuite=Integration` |
 | Functional | `tests/Functional/` | PostgreSQL | `vendor/bin/pest --testsuite=Functional` |
 | E2E | `features/` | PostgreSQL | `vendor/bin/behat` |
 
@@ -13,7 +13,7 @@ A plain `vendor/bin/pest` runs Unit, Integration and Functional (`defaultTestSui
 "Unit": loading both in one run is a PHPUnit warning, and `failOnWarning` fails the build.
 
 Test doubles: prefer the real thing or an in-memory adapter (`tests/Support/InMemoryUserRepository.php`)
-over mocks. Mock only ports whose effect you assert (the event bus, the mailer).
+over mocks. Mock only ports whose effect you assert (the event publisher, the mailer).
 
 One rule, two enforcement points. The Domain value objects (`Email`, `UserName`) own the rules and
 refuse invalid state whatever the entry point (CLI, import job, test). The input DTO
@@ -40,7 +40,7 @@ line were wrong: the tool changes the code (`>` becomes `>=`, a call is removed,
 | Layer | Tool | Why this tool here | Config | Floor |
 |---|---|---|---|---|
 | `src/Domain` | [Infection](https://infection.github.io) | The reference PHP mutation tool: many mutators, HTML report, per-mutant diffs | `infection.json5` (`minMsi`, `minCoveredMsi`) | 88% |
-| `src/Application` | [Pest `--mutate`](https://pestphp.com/docs/mutation-testing) | Built into Pest, runs on the Pest closures used for handler tests | `--class='App\Application' --min=98` in CI | 98% |
+| `src/Application` and `src/Infrastructure/Http/Input` | [Pest `--mutate`](https://pestphp.com/docs/mutation-testing) | Built into Pest, runs on the Pest closures used for handler tests; the HTTP input DTO moved out of the Application (ADR 003, A4) and stayed in scope | `--class='App\Application,App\Infrastructure\Http\Input' --min=98` in CI | 98% |
 
 **Why Domain tests are PHPUnit classes.** Infection 0.35 drives PHPUnit, phpspec and Codeception,
 but not Pest closures: on this suite's Pest files its initial test run fails. Pest runs PHPUnit
@@ -55,8 +55,14 @@ leave one or two mutants of margin so that new untested code fails the build:
   `UserId::generate()` reading a different or an extra random byte, or fixing one random bit to
   0 or 1 (the output is still a valid UUID v4, with one bit less entropy at worst), an `(int)` cast on a value that is already an int,
   and a `match` arm the policy can never reach (demotions are rejected before it).
+  On 2026-12-07, after A1-A4 (ADR 003): 112 mutants, 102 killed, 0 uncovered, MSI 91%, identical
+  over two runs. A1 moved the rules from `UserPromotionPolicy` into `User::promote()`, and the
+  `match` arm went with the old class; the 10 survivors are the nine `UserId::generate()`
+  mutants and the `(int)` cast, now in `User::promote()`.
 - Pest on `src/Application`: 51 mutations, all killed (100%), identical over two parallel runs.
-  The floor of 98 leaves one mutant of margin.
+  The floor of 98 left one mutant of margin. On 2026-12-07, after A1-A4 (ADR 003): 47 mutations
+  over both namespaces, all killed, of which `App\Infrastructure\Http\Input` alone 10. At 47 the
+  floor leaves no margin: one escaped mutant fails it (46 of 47 is 97.9%).
   Two lines carry `// @pest-mutate-ignore`: the `ApiProperty` schema hints of `CreateUserInput`.
   pcov records no coverage for attribute arguments, so their 12 mutants could only ever count as
   uncovered; a reflection Unit test and the OpenAPI Functional test pin them instead. Never add
@@ -75,7 +81,7 @@ Mutation runs on this repo surfaced real gaps that line coverage reported as cov
 - `UserId::generate()`: the test checked one random UUID, so a broken version or variant mask
   was caught only when the random bytes happened to expose it, and the score moved between runs.
   The test now checks 256 UUIDs, which makes it deterministic in practice.
-- `UserPromotionPolicy`: `<` to `<=` on the minimum account age survived; an account exactly 30
+- `UserPromotionPolicy` (its rules now live in `User::promote()`, ADR 003 A1): `<` to `<=` on the minimum account age survived; an account exactly 30
   (or 90) days old is now tested.
 - `User::pullDomainEvents()`: returning only the first event survived; a test now records two.
 - `ListUsersQuery` and `ListUsersQueryHandler`: the limits 1 and 100, the default page size, and
@@ -95,7 +101,14 @@ Mutation runs on this repo surfaced real gaps that line coverage reported as cov
 ```bash
 make mutation          # both tools, with their floors
 vendor/bin/infection --threads=4 --no-progress                         # Domain; report in build/infection/
-vendor/bin/pest --testsuite=Unit --mutate --class='App\Application' --parallel --min=98
+vendor/bin/pest --testsuite=Unit --mutate --class='App\Application,App\Infrastructure\Http\Input' --parallel --min=98
 ```
 
 Both need a coverage driver (pcov in the `dev` and `test` images).
+
+## Layer rules
+
+`make arch` runs Deptrac (`deptrac.yaml`, also a CI job): `src/Domain` depends on nothing outside itself,
+`src/Application` on the Domain and PSR-3 logging only, and `tests/Unit/Application` on the same plus PHPUnit, Pest
+and the framework-free doubles in `tests/Support`. A new double those tests need goes in the `TestDoubles` pattern
+AND the `TestHarness` `must_not` pattern of `deptrac.yaml`.

@@ -26,8 +26,11 @@ We apply **CQRS** at the Application layer:
 
 This separation is enforced by convention and by the Symfony Messenger bus configuration:
 - Commands go through `command.bus` (with `doctrine_transaction` middleware).
-- Queries go through `query.bus` (no transaction overhead).
-- Domain events go through `event.bus`.
+- Queries are called directly: the API Platform state providers invoke the query handlers. `query.bus` is declared
+  but has no handler, for a team that wants read middleware (a cache, tracing) later (ADR 003, finding A7).
+- Domain events go through `event.bus`, which routes them to the transactional outbox (ADR 003, finding A3).
+
+Corrected 2026-12 (ADR 003): this record used to say that queries went through `query.bus`; they never did.
 
 ---
 
@@ -50,7 +53,7 @@ In this starter, the `CreateUserProcessor` works around this by looking up the u
 
 - **Independent scaling**: Read models can be moved to a read replica, ElasticSearch, or Redis without touching write logic.
 - **Explicit intent**: `CreateUserCommand` is unmistakably a write operation. `ListUsersQuery` is unmistakably a read operation. No ambiguity.
-- **Middleware**: Transaction middleware applies only to commands. Rate limiting can apply only to writes. Caching middleware can apply only to queries.
+- **Middleware**: Transaction middleware applies only to commands, and rate limiting could apply only to writes. Read-side middleware (a cache, tracing) would need the queries routed through `query.bus` first: today they bypass it (ADR 003, A7).
 - **Async-ready**: Commands dispatched via Messenger can trivially be moved to async transports without changing the command class.
 
 ### Negative

@@ -5,7 +5,7 @@ framework:
         failure_transport: failed
 
         transports:
-            # ─── Async (RabbitMQ AMQP) ────────────────────────────────────────
+            # ─── Async (RabbitMQ AMQP) — for commands you choose to run later ──
             async:
                 dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
                 options:
@@ -20,23 +20,37 @@ framework:
                     multiplier: 2      # exponential: 1s, 2s, 4s
                     max_delay: 0       # no hard cap
 
+            # ─── Outbox (PostgreSQL, same connection as the entities) ─────────
+            # Domain events are INSERTed into messenger_messages by the transaction that
+            # changed the aggregate, so a committed change always has its event and a
+            # rolled-back one never does (transactional outbox). A worker delivers them:
+            # at least once, so a handler may see an event twice.
+            # auto_setup=0: the migrations own the table (never created on first send).
+            outbox:
+                dsn: 'doctrine://default?queue_name=outbox&auto_setup=0'
+                retry_strategy:
+                    max_retries: 3
+                    delay: 1000
+                    multiplier: 2
+                    max_delay: 0
+
             # ─── Dead Letter Queue ─────────────────────────────────────────────
+            # Same table, own queue: inspect with messenger:failed:show, retry with
+            # messenger:failed:retry.
             failed:
-                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
-                options:
-                    exchange:
-                        name: app.failed
-                        type: direct
-                    queues:
-                        failed: ~
+                dsn: 'doctrine://default?queue_name=failed&auto_setup=0'
 
         routing:
             # Commands are dispatched synchronously by default.
             # Uncomment to route commands to the async transport:
             # 'App\Application\Command\CreateUser\CreateUserCommand': async
 
-            # Domain events are handled asynchronously.
-            'App\Domain\Event\UserCreated': async
+            # Domain events go through the outbox, never straight to RabbitMQ: a broker
+            # write inside the transaction would survive its rollback (a ghost event), and
+            # a broker outage would fail the user's change. The whole namespace is routed, so
+            # a new event in src/Domain/Event cannot skip the outbox for want of a routing line
+            # (OutboxTest proves it with a probe class).
+            'App\Domain\Event\*': outbox
 
         # Three buses are declared, so Symfony needs to know which one a plain MessageBusInterface gets.
         default_bus: command.bus
@@ -63,5 +77,7 @@ when@test:
             transports:
                 async:
                     dsn: 'in-memory://'
-                failed:
-                    dsn: 'in-memory://'
+                # The real outbox (DAMA rolls its rows back like any other). get_notify_timeout
+                # bounds the PostgreSQL LISTEN wait of an idle worker (60 s by default).
+                outbox:
+                    dsn: 'doctrine://default?queue_name=outbox&auto_setup=0&get_notify_timeout=1000'

@@ -28,20 +28,20 @@ Use `/make-feature FeatureName` for full scaffolding. Manual steps:
 ### 1. Domain Layer (`src/Domain/`)
 - Create the aggregate in `src/Domain/Model/FeatureName.php`
 - Create Value Objects in `src/Domain/Model/FeatureNameId.php`, etc.
-- Create domain events in `src/Domain/Event/FeatureNameCreated.php`
+- Create domain events in `src/Domain/Event/FeatureNameCreated.php` (every class there is routed to the transactional outbox by `config/packages/messenger.yaml`; keep anything that is not an event out of that folder)
 - Create repository interface in `src/Domain/Repository/FeatureNameRepository.php`
 - Create domain exceptions in `src/Domain/Exception/`
 
-### 2. Application Layer (`src/Application/`)
-- Create `Command/CreateFeatureName/CreateFeatureNameCommand.php` + Handler
+### 2. Application Layer (`src/Application/`) — no Symfony, Doctrine or API Platform class here (`make arch`)
+- Create `Command/CreateFeatureName/CreateFeatureNameCommand.php` + Handler (registered on `command.bus` by `config/services.yaml`)
 - Create `Query/GetFeatureName/GetFeatureNameQuery.php` + Handler
-- Create `DTO/Input/CreateFeatureNameInput.php` (with Validator constraints)
 - Create `DTO/Output/FeatureNameOutput.php` (readonly)
 
 ### 3. Infrastructure Layer (`src/Infrastructure/`)
 - Create `Persistence/Doctrine/Entity/FeatureNameEntity.php` (Doctrine entity, NOT the domain model)
 - Create `Persistence/Doctrine/Repository/DoctrineFeatureNameRepository.php`
 - Create `Persistence/Doctrine/Repository/FeatureNameMapper.php`
+- Create `Http/Input/CreateFeatureNameInput.php` (the HTTP input DTO, with Validator constraints)
 - Create `Http/Resource/FeatureNameResource.php` (API Platform resource)
 - Create `Http/StateProcessor/CreateFeatureNameProcessor.php`
 - Create `Http/StateProvider/FeatureNameProvider.php`
@@ -69,13 +69,13 @@ When processing large datasets, call `$em->flush(); $em->clear();` every N items
 Doctrine ORM 3 on PHP 8.4+ uses native lazy objects: a reference (`$em->getReference()`) or a lazy association is an uninitialised instance of the entity class itself, not a generated proxy subclass. `get_class($entity)` returns `UserEntity`; `(new \ReflectionClass($entity))->isUninitializedLazyObject($entity)` tells whether it is still lazy. There is no proxy directory to configure or warm.
 
 ### Messenger Serialization
-Messages dispatched to async transports (RabbitMQ) are serialized. Only use serializable types in your Command/Event/Query classes: strings, ints, arrays, scalars. Value Objects (Email, UserId) are not serializable by default — either serialize primitives and reconstruct VOs in the handler, or add a Messenger serializer for your domain types.
+Messages sent to a transport (the `outbox` for domain events, `async` for commands you route there) are serialized with PHP's `serialize()` (Messenger's default PhpSerializer): value objects and enums travel as they are (`OutboxTest` decodes a `UserCreated` with its `UserId`, `Email` and `UserName`), but a class renamed or moved while messages wait in the table can no longer be decoded. Keep message classes stable, or drain the outbox before renaming one.
 
 ### Doctrine Enum Mapping
 Backed enums (`UserStatus`) are mapped via `enumType` in `#[ORM\Column]`. Doctrine 3 handles this natively. If you add a new enum case, add it to the DB CHECK constraint and run a migration.
 
 ### Domain Events in Tests
-`User::create()` records a `UserCreated` event internally. If you call `create()` in tests without pulling events (`$user->pullDomainEvents()`), the events accumulate. In integration tests, the command handler pulls and dispatches them — so the Messenger `in-memory` transport receives them. Flush the transport after the handler if you need to assert on events.
+`User::create()` records a `UserCreated` event internally. If you call `create()` in tests without pulling events (`$user->pullDomainEvents()`), the events accumulate. The command handler pulls them and publishes them through the `EventPublisher` port (Messenger's `event.bus`), which routes every `App\Domain\Event` class to the `outbox` transport: a row in `messenger_messages`, written by the same transaction as the change (DAMA rolls it back with the test). To assert on events, read the `messenger.transport.outbox` receiver, as `tests/Integration/Messaging/OutboxTest` does; `make worker` delivers them.
 
 ### DAMA DoctrineTestBundle
 Integration tests (in `tests/Integration/`) run inside a rolled-back transaction. This means:
@@ -83,6 +83,10 @@ Integration tests (in `tests/Integration/`) run inside a rolled-back transaction
 - `$em->flush()` works normally inside the test.
 - `SELECT` queries see the data written in the same test.
 - Sequences and auto-increment counters are NOT rolled back (they advance permanently). Use UUID PKs to avoid this.
+- Exception: a class marked `#[SkipDatabaseRollback]` commits for real (today `tests/Integration/Concurrency/AdminPromotionRaceTest`,
+  `PostgresAdminPromotionLockTest` and `tests/Integration/Messaging/OutboxTest`: other processes or a real commit must see the result). One that writes rows
+  refuses to run on a database whose name does not end in `_test`, deletes its own fixed ids in `setUp` and
+  `tearDown`, and leaves the table empty for the DAMA tests that assert an empty store.
 
 ---
 
@@ -105,15 +109,17 @@ make test-integration  # Integration tests (requires DB)
 make test-e2e       # Behat API scenarios
 make test-functional  # HTTP-level API tests (requires DB)
 make coverage       # HTML coverage report in build/coverage/
-make mutation       # Infection on src/Domain + Pest --mutate on src/Application
+make mutation       # Infection on src/Domain + Pest --mutate on src/Application and src/Infrastructure/Http/Input
 ```
 
 ### Message handlers
-Always name the bus: `#[AsMessageHandler(bus: 'command.bus')]`. Without `bus:` a handler is registered on every bus. Inject the event bus as `MessageBusInterface $eventBus` (the parameter name selects `event.bus`); a plain `$bus` gets the default `command.bus`, which rejects events that have no handler.
+No `#[AsMessageHandler]` in `src/Application`: `config/services.yaml` tags every `Command/**/*Handler.php` for `command.bus` and every class in `EventHandler/` for `event.bus` (Messenger reads the message from `__invoke()`'s type). A handler in another folder is not registered, and an event without a handler is dropped SILENTLY (`event.bus` allows it): check `bin/console debug:messenger` after adding one. Publish domain events through the `App\Application\Port\EventPublisher` port (`publish(...$aggregate->pullDomainEvents())`), never a `MessageBusInterface`; unit tests use `tests/Support/RecordingEventPublisher`.
 
 ### Quality
 ```bash
 make analyze        # PHPStan level 8
+make arch           # Deptrac: layer boundaries (deptrac.yaml), src + tests/Unit/Application; a new test double for the
+                    # Application tests goes in deptrac.yaml's TestDoubles pattern AND TestHarness must_not, or make arch turns red
 make cs-check       # PHP-CS-Fixer dry-run
 make cs-fix         # PHP-CS-Fixer apply
 make rector-dry     # Rector suggestions (no write)

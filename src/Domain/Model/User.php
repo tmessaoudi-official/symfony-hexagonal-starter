@@ -6,6 +6,7 @@ namespace App\Domain\Model;
 
 use App\Domain\Event\UserCreated;
 use App\Domain\Event\UserPromoted;
+use App\Domain\Exception\PromotionRefused;
 
 /**
  * User Aggregate Root.
@@ -24,11 +25,15 @@ use App\Domain\Event\UserPromoted;
  *
  * WHY record events inside the aggregate?
  * - Domain events are a side-effect of domain state changes.
- * - The aggregate records them; the CommandHandler collects and dispatches them.
+ * - The aggregate records them; the CommandHandler collects them and publishes them through the EventPublisher port.
  * - This keeps the aggregate in full control of WHAT events it produces.
  */
 final class User
 {
+    private const int MAX_ADMINS = 5;
+    private const int MIN_AGE_MODERATOR_DAYS = 30;
+    private const int MIN_AGE_ADMIN_DAYS = 90;
+
     /** @var list<object> */
     private array $domainEvents = [];
 
@@ -47,7 +52,6 @@ final class User
         UserId $id,
         Email $email,
         UserName $name,
-        UserRole $role = UserRole::Regular,
     ): self {
         $now = new \DateTimeImmutable();
 
@@ -56,7 +60,7 @@ final class User
             email: $email,
             name: $name,
             status: UserStatus::Active,
-            role: $role,
+            role: UserRole::Regular, // Admins exist only through promote(), so the Admin cap holds on every path
             createdAt: $now,
             updatedAt: $now,
         );
@@ -117,11 +121,42 @@ final class User
         $this->updatedAt = new \DateTimeImmutable();
     }
 
-    public function promote(UserRole $newRole): void
+    /**
+     * Promotes this user one step, or throws PromotionRefused and changes nothing.
+     *
+     * WHY the rules live here and not in a policy service: an aggregate guards its own invariants, so no caller can
+     * change a role without them (the starter used to keep them in UserPromotionPolicy, which a caller could skip:
+     * see docs/adr/003).
+     *
+     * WHY $adminsInPlace is a parameter: the Admin cap spans other users, which this aggregate cannot see. The caller
+     * reads the count under the lock that serializes promotions (PromoteUserCommandHandler), so the number cannot
+     * change between the read and the save.
+     *
+     * @throws PromotionRefused
+     */
+    public function promote(UserRole $newRole, \DateTimeImmutable $now, int $adminsInPlace): void
     {
+        if (!$this->status->isActive()) {
+            throw PromotionRefused::notActive();
+        }
+
+        if (!$newRole->isDirectPromotionOf($this->role)) {
+            throw PromotionRefused::notSequential($this->role, $newRole);
+        }
+
+        $ageDays = (int) $this->createdAt->diff($now)->days;
+        $minimumDays = UserRole::Admin === $newRole ? self::MIN_AGE_ADMIN_DAYS : self::MIN_AGE_MODERATOR_DAYS;
+        if ($ageDays < $minimumDays) {
+            throw PromotionRefused::tooRecent($newRole, $minimumDays, $ageDays);
+        }
+
+        if (UserRole::Admin === $newRole && $adminsInPlace >= self::MAX_ADMINS) {
+            throw PromotionRefused::adminCapReached(self::MAX_ADMINS);
+        }
+
         $previousRole = $this->role;
         $this->role = $newRole;
-        $this->updatedAt = new \DateTimeImmutable();
+        $this->updatedAt = $now;
 
         $this->record(new UserPromoted($this->id, $previousRole, $newRole));
     }

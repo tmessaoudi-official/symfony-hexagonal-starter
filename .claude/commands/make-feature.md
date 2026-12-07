@@ -29,6 +29,7 @@ Given `$NAME` (e.g. "Product"), scaffold ALL of the following files:
 
 **`src/Domain/Event/${NAME}Created.php`**
 - Readonly POPO with `occurredAt: DateTimeImmutable` auto-set in constructor
+- Routed to the transactional outbox automatically (`'App\Domain\Event\*': outbox` in `config/packages/messenger.yaml`); a handler for it goes in `src/Application/EventHandler/`
 
 **`src/Domain/Exception/${NAME}NotFoundException.php`**
 - Extends RuntimeException
@@ -43,9 +44,10 @@ Given `$NAME` (e.g. "Product"), scaffold ALL of the following files:
 - Readonly with string primitive fields
 
 **`src/Application/Command/Create${NAME}/Create${NAME}CommandHandler.php`**
-- Injects `${NAME}Repository` and `MessageBusInterface`
+- Injects `${NAME}Repository` and the `App\Application\Port\EventPublisher` port (no framework class in `src/Application`: `make arch`)
+- No `#[AsMessageHandler]`: `config/services.yaml` registers every `*Handler.php` under `Command/` on `command.bus`
 - Returns void
-- Pulls and dispatches domain events
+- Saves, then `$this->events->publish(...$aggregate->pullDomainEvents())`
 
 **`src/Application/Query/Get${NAME}/Get${NAME}Query.php`**
 - Readonly with `${lcName}Id: string`
@@ -58,9 +60,6 @@ Given `$NAME` (e.g. "Product"), scaffold ALL of the following files:
 
 **`src/Application/Query/List${NAME}s/List${NAME}sQueryHandler.php`**
 - Returns `${NAME}ListOutput`
-
-**`src/Application/DTO/Input/Create${NAME}Input.php`**
-- Readonly with Symfony Validator constraints
 
 **`src/Application/DTO/Output/${NAME}Output.php`**
 - Final readonly class with all fields as primitives + DateTimeImmutable
@@ -81,6 +80,9 @@ Given `$NAME` (e.g. "Product"), scaffold ALL of the following files:
 - Uses `${NAME}Mapper`
 - Implements cursor pagination in `findPage()`
 
+**`src/Infrastructure/Http/Input/Create${NAME}Input.php`**
+- The HTTP input DTO: readonly, Symfony Validator constraints that ask the Domain value objects (see `CreateUserInput`)
+
 **`src/Infrastructure/Http/Resource/${NAME}Resource.php`**
 - API Platform `#[ApiResource]` with `Post`, `Get`, `GetCollection` operations
 
@@ -96,7 +98,7 @@ Given `$NAME` (e.g. "Product"), scaffold ALL of the following files:
 ### 4. Tests
 
 **`tests/Unit/Domain/Model/${NAME}Test.php`**
-- Pest describe block
+- A PHPUnit class (`final class ${NAME}Test extends TestCase`), not Pest closures: Infection mutation-tests `src/Domain` and drives PHPUnit classes only
 - Tests: create records event, reconstitute does not, deactivate/activate lifecycle
 
 **`tests/Integration/Application/Create${NAME}CommandHandlerTest.php`**
@@ -128,7 +130,7 @@ App\Domain\Repository\${NAME}Repository:
 ## Quality Checklist After Scaffolding
 
 After creating the files:
-1. Run `grep -rn 'use Symfony\|use Doctrine\|use ApiPlatform' src/Domain/` — must return empty.
+1. Run `make arch` — Deptrac must report 0 violations and 0 uncovered (Domain and Application stay framework-free).
 2. Run `make analyze` — PHPStan must pass.
 3. Run `make test-unit` — new unit tests must pass.
 4. Run the migration and `make test-integration`.
