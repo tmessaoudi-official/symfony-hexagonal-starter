@@ -157,6 +157,24 @@ final class OutboxTest extends KernelTestCase
         self::assertSame([], $this->db->fetchFirstColumn('SELECT queue_name FROM messenger_messages'), 'the event was not acknowledged');
     }
 
+    #[Test]
+    public function anyClassInTheDomainEventNamespaceGoesToTheOutboxWithoutItsOwnRoutingLine(): void
+    {
+        // A new domain event must not skip the outbox because nobody added a routing line for it: messenger.yaml
+        // routes the namespace. The probe is declared at run time because a class file in App\Domain\Event cannot
+        // live under tests/ (PSR-4 maps tests/ to App\Tests) and must not live in src/.
+        $probe = 'App\\Domain\\Event\\OutboxRoutingProbe';
+        if (!class_exists($probe, false)) {
+            eval('namespace App\\Domain\\Event; final readonly class OutboxRoutingProbe {}');
+        }
+        $eventBus = self::getContainer()->get('event.bus');
+        self::assertInstanceOf(MessageBusInterface::class, $eventBus);
+
+        $eventBus->dispatch(new $probe()); // @phpstan-ignore class.notFound (declared by the eval above: no file may hold it)
+
+        self::assertSame([$probe], $this->queuedEventClasses(), 'an event with no routing line of its own was not sent to the outbox');
+    }
+
     private function outboxRows(Connection $connection): int
     {
         return (int) $connection->fetchOne("SELECT count(*) FROM messenger_messages WHERE queue_name = 'outbox'");

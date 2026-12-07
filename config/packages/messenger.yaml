@@ -47,9 +47,10 @@ framework:
 
             # Domain events go through the outbox, never straight to RabbitMQ: a broker
             # write inside the transaction would survive its rollback (a ghost event), and
-            # a broker outage would fail the user's change.
-            'App\Domain\Event\UserCreated': outbox
-            'App\Domain\Event\UserPromoted': outbox
+            # a broker outage would fail the user's change. The whole namespace is routed, so
+            # a new event in src/Domain/Event cannot skip the outbox for want of a routing line
+            # (OutboxTest proves it with a probe class).
+            'App\Domain\Event\*': outbox
 
         # Three buses are declared, so Symfony needs to know which one a plain MessageBusInterface gets.
         default_bus: command.bus
