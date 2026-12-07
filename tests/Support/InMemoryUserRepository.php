@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Support;
 
+use App\Domain\Exception\UserNotFoundException;
 use App\Domain\Model\Email;
 use App\Domain\Model\User;
 use App\Domain\Model\UserId;
@@ -20,6 +21,9 @@ use App\Domain\Repository\UserRepository;
  * User on every read. Handing back the stored object itself would let a handler that changes a
  * user but forgets save() pass its tests: the change would already be "in the repository".
  * User holds only immutable values, enums and an array, so a shallow clone is a full snapshot.
+ *
+ * The stored snapshot carries no pending domain events: the Doctrine adapter rebuilds a User without them, so a
+ * load here must not replay events recorded before save(). UserRepositoryContract holds both to the same behaviour.
  */
 final class InMemoryUserRepository implements UserRepository
 {
@@ -38,12 +42,14 @@ final class InMemoryUserRepository implements UserRepository
     public function save(User $user): void
     {
         $this->delete($user);
-        $this->users[] = clone $user;
+        $snapshot = clone $user;
+        $snapshot->pullDomainEvents();
+        $this->users[] = $snapshot;
     }
 
     public function getById(UserId $id): User
     {
-        return $this->findById($id) ?? throw new \RuntimeException('Not found');
+        return $this->findById($id) ?? throw UserNotFoundException::withId($id);
     }
 
     public function findById(UserId $id): ?User
@@ -82,7 +88,11 @@ final class InMemoryUserRepository implements UserRepository
     /** @return list<User> */
     public function findPage(int $limit, ?UserId $cursor = null): array
     {
-        return [];
+        // Same order as the Doctrine adapter: ascending id (lowercase canonical UUID strings sort like PostgreSQL uuid).
+        $after = array_filter($this->users, static fn (User $u): bool => !$cursor instanceof UserId || $u->id()->value() > $cursor->value());
+        usort($after, static fn (User $a, User $b): int => $a->id()->value() <=> $b->id()->value());
+
+        return array_map(static fn (User $user): User => clone $user, array_slice($after, 0, $limit));
     }
 
     public function delete(User $user): void
