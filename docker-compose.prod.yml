@@ -44,7 +44,7 @@ services:
             dockerfile: docker/app/Dockerfile
             target: prod
         command: >
-            sh -c "php bin/console messenger:consume async
+            sh -c "php bin/console messenger:consume outbox
                    --time-limit=3600
                    --memory-limit=128M
                    --failure-limit=3"

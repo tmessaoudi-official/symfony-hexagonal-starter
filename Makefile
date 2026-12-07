@@ -120,9 +120,9 @@ db-reset:
 
 # ─── Worker ───────────────────────────────────────────────────────────────────
 
-## worker: Start the Messenger worker in the foreground
+## worker: Deliver the outbox (domain events) in the foreground
 worker:
-	$(CONSOLE) messenger:consume async --time-limit=3600 -vv
+	$(CONSOLE) messenger:consume outbox --time-limit=3600 -vv
 
 # ─── Help ─────────────────────────────────────────────────────────────────────
 

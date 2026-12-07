@@ -105,9 +105,13 @@ services:
             context: .
             dockerfile: docker/app/Dockerfile
             target: dev
-        command: php bin/console messenger:consume async --time-limit=3600 --memory-limit=128M
+        # Delivers the domain events of the outbox (messenger_messages, queue "outbox"). Add "async" here
+        # once you route commands to RabbitMQ.
+        command: php bin/console messenger:consume outbox --time-limit=3600 --memory-limit=128M
         volumes:
             - .:/app
+            - /app/var           # Same exclusions as app: the image's vendor/, not the host's (empty) one
+            - /app/vendor
         environment:
             APP_ENV: dev
             DATABASE_URL: 'postgresql://app:app@postgres:5432/app?serverVersion=19&charset=utf8'
@@ -116,8 +120,10 @@ services:
             MAILER_FROM_ADDRESS: 'noreply@example.com'
             MAILER_FROM_NAME: 'Symfony Starter'
         depends_on:
-            - app
-            - rabbitmq
+            app:
+                condition: service_started
+            postgres:
+                condition: service_healthy
         restart: unless-stopped
 
 volumes:

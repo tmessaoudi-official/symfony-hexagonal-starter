@@ -69,13 +69,13 @@ When processing large datasets, call `$em->flush(); $em->clear();` every N items
 Doctrine ORM 3 on PHP 8.4+ uses native lazy objects: a reference (`$em->getReference()`) or a lazy association is an uninitialised instance of the entity class itself, not a generated proxy subclass. `get_class($entity)` returns `UserEntity`; `(new \ReflectionClass($entity))->isUninitializedLazyObject($entity)` tells whether it is still lazy. There is no proxy directory to configure or warm.
 
 ### Messenger Serialization
-Messages dispatched to async transports (RabbitMQ) are serialized. Only use serializable types in your Command/Event/Query classes: strings, ints, arrays, scalars. Value Objects (Email, UserId) are not serializable by default — either serialize primitives and reconstruct VOs in the handler, or add a Messenger serializer for your domain types.
+Messages sent to a transport (the `outbox` for domain events, `async` for commands you route there) are serialized with PHP's `serialize()` (Messenger's default PhpSerializer): value objects and enums travel as they are (`OutboxTest` decodes a `UserCreated` with its `UserId`, `Email` and `UserName`), but a class renamed or moved while messages wait in the table can no longer be decoded. Keep message classes stable, or drain the outbox before renaming one.
 
 ### Doctrine Enum Mapping
 Backed enums (`UserStatus`) are mapped via `enumType` in `#[ORM\Column]`. Doctrine 3 handles this natively. If you add a new enum case, add it to the DB CHECK constraint and run a migration.
 
 ### Domain Events in Tests
-`User::create()` records a `UserCreated` event internally. If you call `create()` in tests without pulling events (`$user->pullDomainEvents()`), the events accumulate. In integration tests, the command handler pulls and dispatches them — so the Messenger `in-memory` transport receives them. Flush the transport after the handler if you need to assert on events.
+`User::create()` records a `UserCreated` event internally. If you call `create()` in tests without pulling events (`$user->pullDomainEvents()`), the events accumulate. The command handler pulls and dispatches them on the event bus, which routes them to the `outbox` transport: a row in `messenger_messages`, written by the same transaction as the change (DAMA rolls it back with the test). To assert on events, read the `messenger.transport.outbox` receiver, as `tests/Integration/Messaging/OutboxTest` does; `make worker` delivers them.
 
 ### DAMA DoctrineTestBundle
 Integration tests (in `tests/Integration/`) run inside a rolled-back transaction. This means:
@@ -83,8 +83,8 @@ Integration tests (in `tests/Integration/`) run inside a rolled-back transaction
 - `$em->flush()` works normally inside the test.
 - `SELECT` queries see the data written in the same test.
 - Sequences and auto-increment counters are NOT rolled back (they advance permanently). Use UUID PKs to avoid this.
-- Exception: a class marked `#[SkipDatabaseRollback]` commits for real (today `tests/Integration/Concurrency/AdminPromotionRaceTest`
-  and `PostgresAdminPromotionLockTest`: other processes or a real commit must see the result). One that writes rows
+- Exception: a class marked `#[SkipDatabaseRollback]` commits for real (today `tests/Integration/Concurrency/AdminPromotionRaceTest`,
+  `PostgresAdminPromotionLockTest` and `tests/Integration/Messaging/OutboxTest`: other processes or a real commit must see the result). One that writes rows
   refuses to run on a database whose name does not end in `_test`, deletes its own fixed ids in `setUp` and
   `tearDown`, and leaves the table empty for the DAMA tests that assert an empty store.
 

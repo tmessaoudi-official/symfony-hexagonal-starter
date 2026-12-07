@@ -85,6 +85,7 @@ final class AdminPromotionRaceTest extends KernelTestCase
             );
             $this->em->clear();
             self::assertSame(5, $this->users->countByRole(UserRole::Admin), "round $round: the Admin cap was broken");
+            self::assertSame(1, $this->promotedEvents(), "round $round: one promotion, one UserPromoted in the outbox");
             $this->deleteSeeded();
         }
     }
@@ -106,6 +107,7 @@ final class AdminPromotionRaceTest extends KernelTestCase
             );
             $this->em->clear();
             self::assertSame(UserRole::Moderator, $this->users->getById(UserId::fromString($this->id(5)))->role(), "round $round");
+            self::assertSame(1, $this->promotedEvents(), "round $round: the user was promoted once, so one UserPromoted in the outbox");
             $this->deleteSeeded();
         }
     }
@@ -139,8 +141,15 @@ final class AdminPromotionRaceTest extends KernelTestCase
         $this->em->clear();
     }
 
+    /** The committed outbox rows: each promotion writes its UserPromoted there, in its own transaction. */
+    private function promotedEvents(): int
+    {
+        return (int) $this->db->fetchOne("SELECT count(*) FROM messenger_messages WHERE queue_name = 'outbox'");
+    }
+
     private function deleteSeeded(): void
     {
+        $this->db->executeStatement('DELETE FROM messenger_messages'); // only promotions write here: seeding saves without events
         $this->db->executeStatement(
             'DELETE FROM users WHERE id IN (:ids)',
             ['ids' => array_map($this->id(...), range(1, 6))],
